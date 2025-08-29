@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Owner Inspection — Pixel PDF</title>
+<meta name="referrer" content="no-referrer"/>
+<link rel="preconnect" href="https://docs.google.com" crossorigin>
+<link rel="preconnect" href="https://drive.google.com" crossorigin>
+<link rel="dns-prefetch" href="//docs.google.com">
+<link rel="dns-prefetch" href="//drive.google.com">
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js" defer></script>
+<!-- Modern renderers so SVG + images show in PDF -->
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+<style>
+:root{--bg:#fff;--ink:#111827;--muted:#6B7280;--line:#E5E7EB;--brand:#1F2937}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto;
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;}
+.wrap{max-width:1200px;margin:0 auto;padding:20px}
+.header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:10px 0;z-index:10}
+.h-title{font-weight:900;font-size:18px;color:var(--brand)}
+.h-sub{color:var(--muted);font-size:12px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+label{font-size:12px;color:var(--muted)}
+select,button{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;background:#fff;color:#1F2937}
+button{cursor:pointer}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #2563EB;outline-offset:2px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin-top:14px;list-style:none;padding:0}
+.tile{display:flex;flex-direction:column;align-items:center;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff;text-decoration:none;color:inherit}
+.tile .name{font-weight:800;margin-top:6px;text-align:center}
+.pill{font-size:11px;margin-top:6px;padding:3px 7px;border-radius:999px;border:1px solid var(--line)}
+.pill.ok{background:#ECFDF5;color:#065F46;border-color:#A7F3D0}
+.pill.bad{background:#FEF2F2;color:#991B1B;border-color:#FECACA}
+.pill.na{background:#F3F4F6;color:#374151;border-color:#E5E7EB}
+.section{margin:18px 0}
+.sec-title{font-weight:900;border-left:4px solid var(--brand);padding-left:10px;margin:6px 0 10px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.ph{margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;position:relative;min-height:160px}
+.ph img,.ph iframe{width:100%;height:160px;object-fit:cover;display:block;border:0;background:#F3F4F6}
+.ph figcaption{font-size:11px;color:#6B7280;padding:6px 8px;display:flex;justify-content:space-between;gap:6px}
+.cap-left{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cap-right{color:#374151;white-space:nowrap}
+.small{font-size:12px;color:var(--muted)}
+.warn{color:#9B2226}
+.donut{width:72px;height:72px;display:block}
+.tile svg text{font-size:6px;font-weight:800;fill:#111827}
+.hidden{display:none}
+.badge{position:absolute;top:6px;left:6px;padding:2px 6px;font-size:10px;font-weight:700;border-radius:999px;background:#B91C1C;color:#fff}
+.ph.issue{border-color:#EF4444;box-shadow:0 0 0 2px #FECACA inset}
+.progress{font-size:12px;color:#374151}
+.pdf-mode .header .controls{display:none}
+@media print{ body{-webkit-print-color-adjust:exact; print-color-adjust:exact} .header{position:static} .ph{break-inside:avoid} section, figure{break-inside:avoid} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="header">
+    <div>
+      <h1 class="h-title" id="pageTitle">Owner Inspection — Year / Month</h1>
+      <div class="h-sub small" id="summaryDate" aria-live="polite">Loading…</div>
+      <div id="progress" class="progress" aria-live="polite"></div>
+    </div>
+    <div class="controls">
+      <div>
+        <label for="year">Year</label><br/>
+        <select id="year" title="Year"></select>
+      </div>
+      <div>
+        <label for="month">Month</label><br/>
+        <select id="month" title="Month"></select>
+      </div>
+      <div>
+        <label for="inspection" class="hidden" id="inspectionLabel">Inspection</label><br/>
+        <select id="inspection" title="Inspection" class="hidden"></select>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button id="lastBtn" type="button">Last</button>
+        <button id="downloadPdfBtn" type="button">Download this month (Pixel PDF)</button>
+        <button id="saveMonthBtn" type="button">Save this month → Drive</button>
+        <button id="exportAllBtn" type="button">Export ALL months → Drive</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <p id="errBox" class="small warn" role="alert" aria-live="assertive" style="margin:8px 0;"></p>
+
+    <section aria-labelledby="secStatusHeading">
+      <h2 id="secStatusHeading" class="sec-title">Section status</h2>
+      <ul id="tiles" class="tiles" aria-live="polite"></ul>
+    </section>
+
+    <section class="section" aria-labelledby="photosHeading">
+      <h2 id="photosHeading" class="sec-title">Photos (Selected)</h2>
+      <div id="photoSections"></div>
+    </section>
+
+    <section class="section" aria-labelledby="issuesHeading">
+      <h2 id="issuesHeading" class="sec-title">Issues Summary</h2>
+      <div id="issuesSummary" class="issues small">Loading…</div>
+    </section>
+  </main>
+</div>
+
+<script>
+// ===== CONFIG =====
+const TZ = 'America/Costa_Rica';
+const DEFAULT_CSV = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTH18JY92PQUibhQfTwhTcJZpEEuz-NrBbe4fUWAB0lSCT2tY-X9GwIVEQhr8XCHEH08EHfq3vav1Td/pub?output=csv";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxGbK0v6k15wxh0m48MjVy_3zqU4KbJ65kwXHU5ag2PzaBPanCvsK2eSHfQHCTXog0ZZw/exec";
+const DRIVE_FOLDER_ID = "1xtjpkFnhmkmz5xAfQMvEEzGvWLyYIKrV";
+
+// ===== STATE =====
+let RAW_ROWS = [];
+let YEARS = [];
+let MONTHS_BY_YEAR = {};
+let LATEST_YM = {year:undefined, month:undefined};
+let CURRENT_ADDRESS = 'Property';
+
+// ===== HINTS =====
+const TS_KEYS=['Timestamp','timestamp','Marca temporal','marca temporal','Fecha','fecha','Fecha y hora','fecha y hora','Date','Datetime','date','datetime'];
+const META_HINTS=['email','correo','name','nombre','inspector','by who','por quién','submitted','enviado'];
+const PHOTO_HINTS=['photo','photos','foto','fotos','imagen','imágenes','imagenes','image','images','picture','pictures','pic','screenshot','url','link'];
+const COMMENT_HINTS=['if you answered','si respondió','si respondiste','describe','describa','coment','comment','nota','notes','observación','observaciones','por favor','explain','explique'];
+const ADDRESS_HINTS=['address','direccion','dirección','property','propiedad','unit','apt','suite','street','calle','listing'];
+const FRIENDLY={BR:'Bedroom',BD:'Bedroom',BA:'Bathroom',KT:'Kitchen',KI:'Kitchen',LR:'Living Room',LV:'Living Room',GQ:'General',LL:'Locks & Lights',LA:'Laundry',DR:'Dining Room',EX:'Exterior',ALL:'All Checks'};
+
+const $=id=>document.getElementById(id);
+const setError=msg=>{$('errBox').textContent=msg||'';};
+const lower=s=>String(s||'').toLowerCase();
+const strip=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'');
+const dfmt=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:TZ});
+const mfmt=new Intl.DateTimeFormat(undefined,{month:'long'});
+function monthName(m){return mfmt.format(new Date(2000,m-1,1));}
+function firstVal(row,keys){if(!row||typeof row!=='object')return;for(const k of keys){if(Object.prototype.hasOwnProperty.call(row,k)){const v=row[k];if(v!=null&&String(v).trim()!=='')return v;}}}
+function isMetaHeader(h){const l=lower(h||'');return TS_KEYS.some(k=>l===lower(k))||META_HINTS.some(hint=>l.includes(hint));}
+function isPhotoHeader(h){const s=String(h||'');const l=s.toLowerCase();const dl=strip(s).toLowerCase();return PHOTO_HINTS.some(hint=>l.includes(hint)||dl.includes(hint));}
+function isCommentOnlyHeader(h){return COMMENT_HINTS.some(hint=>lower(h||'').includes(hint));}
+function sectionKeyFromHeader(h){if(!h)return null;const m=String(h).match(/\[([A-Za-z0-9_]+)\]/);if(!m)return null;return m[1].replace(/_.*/,'');}
+function sanitizeCsvText(text){if(text&&text.charCodeAt(0)===0xFEFF)text=text.slice(1);return text.replace(/\r\n/g,'\n').replace(/\r/g,'\n');}
+function clamp(v,min,max){return Math.max(min,Math.min(max,v));}
+
+// ---- CSV fetchers with Apps Script fallback
+async function fetchWithTimeout(url, ms=20000){
+  const ctrl = new AbortController();
+  const t = setTimeout(()=>ctrl.abort(), ms);
+  try{
+    const res = await fetch(url, { cache:'no-store', mode:'cors', redirect:'follow', headers:{'Accept':'text/csv,*/*;q=0.8'}, signal: ctrl.signal });
+    clearTimeout(t);
+    return res;
+  }catch(e){
+    clearTimeout(t);
+    throw e;
+  }
+}
+async function fetchCsvViaApps(url){
+  const res = await fetch(APPS_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'fetchCsv', url}) });
+  const js = await res.json().catch(()=>null);
+  if(js && js.csv) return js.csv;
+  throw new Error('Apps Script fetchCsv failed');
+}
+async function loadCsv(url){
+  try{
+    const res = await fetchWithTimeout(url, 20000);
+    if(!res.ok) throw new Error(`HTTP ${res.status} fetching CSV`);
+    const ct = res.headers.get('content-type') || '';
+    const text = await res.text();
+    if(!/text\/csv/i.test(ct) && /<html|<head|signin|login/i.test(text)) throw new Error('Non-CSV response (likely permissions/CORS), using Apps Script proxy…');
+    return parseCsv(text);
+  }catch(err1){
+    console.warn('Direct CSV fetch failed:', err1); setError(String(err1.message||err1));
+    try{ const text = await fetchCsvViaApps(url); return parseCsv(text); }catch(err2){ console.error('Apps proxy failed:', err2); throw err2; }
+  }
+}
+function parseCsv(raw){
+  return new Promise((resolve)=>{
+    const cleaned = sanitizeCsvText(raw||'');
+    if(!window.Papa||!window.Papa.parse){ resolve([]); return; }
+    try{ Papa.parse(cleaned, { header:true, dynamicTyping:false, skipEmptyLines:'greedy', transformHeader:h=>String(h||'').normalize('NFC'), transform:v=>String(v??''), complete:(results)=>resolve(results.data||[]) }); }
+    catch{ resolve([]); }
+  });
+}
+
+function normalizeToken(value){let t=String(value??'').trim().toLowerCase();t=t.replace(/\s+/g,' ');return strip(t);}
+function classifyAnswer(val){ if(val==null)return'ignore'; const raw=String(val).trim(); if(!raw)return'ignore'; if(/\bhttps?:\/\//i.test(raw))return'ignore'; const tokens=normalizeToken(raw).replace(/[^a-z]+/g,' ').trim().split(/\s+/); const yes=new Set(['yes','si','y','affirmative','true']); const no=new Set(['no','n','negative','false']); const hasYes=tokens.some(t=>yes.has(t)); const hasNo=tokens.some(t=>no.has(t)); if(hasYes&&!hasNo)return'pass'; if(hasNo&&!hasYes)return'fail'; return'ignore'; }
+function aggregate(rows){
+  const agg={sections:{},photos:{},details:{},overall:{passes:0,fails:0,total:0,rate:0}};
+  let sawBracket=false; const headers=rows.length?Object.keys(rows[0]??{}):[]; const photoSeen=new Set();
+  function headerTokens(h){ const cleaned=String(h||'').replace(/\[[^\]]+\]\s*/,'').replace(/\b(photos?|fotos?|imagen(?:es)?|image|images|picture|pictures|pic|screenshot|url|link)\b/gi,'').replace(/[:\-–—()]/g,' '); return normalizeToken(cleaned).split(/\s+/).filter(Boolean); }
+  const tokenCache=new Map(); const tok=h=>{ if(!tokenCache.has(h)) tokenCache.set(h,headerTokens(h)); return tokenCache.get(h); };
+  const overlap=(a,b)=>{ const sb=new Set(b); let n=0; for(const t of a) if(sb.has(t)) n++; return n; };
+  function splitUrls(val){ let s=String(val||'').replace(/\bwww\.[^\s,;|)\]>]+/gi,m=>'https://'+m); const out=[]; const re=/(https?:\/\/[^\s<>"\)\],;|]+)(?=[\s<>"\)\],;|]|$)/gi; let m; while((m=re.exec(s))){ let u=m[1].replace(/[\)\],;.!?]+$/,'').replace(/^http:/i,'https:'); out.push(u);} return out; }
+  for(const row of rows){
+    const ts=parseTimestamp(row)||new Date();
+    const rowQs=[]; const rowPics=[];
+    for(const h of headers){
+      if(isMetaHeader(h)) continue;
+      const val=row[h]; const code=sectionKeyFromHeader(h); if(code) sawBracket=true; const key=code||'ALL';
+      if(isPhotoHeader(h)){ const rawUrls=splitUrls(val); const urls=rawUrls.map(u=>u); if(urls.length) rowPics.push({key,header:h,tokens:tok(h),urls}); continue; }
+      if(isCommentOnlyHeader(h)) continue;
+      const cls=classifyAnswer(val); if(cls==='ignore') continue;
+      (agg.sections[key]??={passes:0,fails:0,total:0});
+      (agg.details[key]??=[]).push({question:h,answer:String(val),pass:cls==='pass',ts});
+      if(cls==='pass') agg.sections[key].passes++; else agg.sections[key].fails++; agg.sections[key].total++;
+      rowQs.push({key,header:h,tokens:tok(h),pass:cls==='pass'});
+    }
+    for(const p of rowPics){
+      for(const url of p.urls){
+        if(photoSeen.has(url)) continue; photoSeen.add(url);
+        let best=null,bestScore=0;
+        for(const q of rowQs){ const score=overlap(p.tokens,q.tokens)+(q.key===p.key?1:0); if(score>bestScore){bestScore=score;best=q;} }
+        const flagged=(best && !best.pass && bestScore>0);
+        (agg.photos[p.key]??=[]).push({url,ts,flagged});
+      }
+    }
+  }
+  if(!sawBracket && Object.keys(agg.photos).length){ const merged={ALL:[]}; Object.values(agg.photos).forEach(arr=>merged.ALL.push(...arr)); agg.photos=merged; }
+  for(const s of Object.values(agg.sections)){ agg.overall.passes+=s.passes; agg.overall.fails+=s.fails; agg.overall.total+=s.total; }
+  agg.overall.rate=agg.overall.total?(agg.overall.passes/agg.overall.total*100):0;
+  return agg;
+}
+
+function donutStrokeColor(pct){ if(pct==null) return '#9CA3AF'; if(pct>=90) return '#10B981'; if(pct>=70) return '#F59E0B'; return '#EF4444'; }
+function sectionName(code){ return code==='ALL'?'All Checks':(FRIENDLY[code]?`${FRIENDLY[code]}${code==='ALL'?'':` (${code})`}`:code); }
+
+function normalizeImageUrl(u){
+  try{
+    let url = new URL(u);
+    if (url.hostname === 'drive.google.com') {
+      const m = url.pathname.match(/\/file\/d\/([^/]+)/);
+      if (m && m[1]) return 'https://drive.google.com/uc?export=download&id=' + m[1];
+      const id = url.searchParams.get('id');
+      if (id) return 'https://drive.google.com/uc?export=download&id=' + id;
+    }
+    if (url.hostname.endsWith('dropbox.com')){ url.searchParams.set('dl','1'); return url.toString(); }
+    if(/^http:\/\//i.test(u)) return u.replace(/^http:/i,'https:');
+    return u;
+  }catch(e){ return u; }
+}
+function toDrivePreviewIframe(u){
+  try{ if(!u.includes('drive.google.com')) return null; const m = u.match(/\/file\/d\/([^/]+)\//); let id = m ? m[1] : null; if(!id){ const url = new URL(u); id = url.searchParams.get('id'); } return id ? ('https://drive.google.com/file/d/'+id+'/preview') : null; }catch{return null;}
+}
+
+function renderTiles(agg){
+  const tiles=$('tiles'); tiles.replaceChildren();
+  const keys=Object.keys(agg.sections).sort((a,b)=>{const A=agg.sections[a],B=agg.sections[b]; if(B.fails!==A.fails) return B.fails-A.fails; return a.localeCompare(b);});
+  if(!keys.length){ tiles.innerHTML='<li class="small">No questions to score. Check your CSV columns.</li>'; return; }
+  const frag=document.createDocumentFragment();
+  for(const k of keys){
+    const s=agg.sections[k];
+    const rate=s.total?Math.round((s.passes/s.total)*100):null;
+    const pct=rate==null?0:clamp(rate,0,100);
+    const dash=`${pct},${100-pct}`;
+    const center=rate===null?'No Data':`${pct}%`;
+    const nameText=sectionName(k);
+    const li=document.createElement('li');
+    const a=document.createElement('a'); a.className='tile'; a.href='#sec-'+slug(k); a.rel='nofollow'; a.setAttribute('aria-label', `${nameText}: ${center}`);
+    const svgNS='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(svgNS,'svg'); svg.setAttribute('class','donut'); svg.setAttribute('viewBox','0 0 36 36');
+    const titleEl=document.createElementNS(svgNS,'title'); titleEl.textContent=`${nameText} — ${center}`; svg.appendChild(titleEl);
+    const c1=document.createElementNS(svgNS,'circle'); c1.setAttribute('cx','18'); c1.setAttribute('cy','18'); c1.setAttribute('r','15.915'); c1.setAttribute('fill','none'); c1.setAttribute('stroke','#EAEFF5'); c1.setAttribute('stroke-width','3.8'); svg.appendChild(c1);
+    const c2=document.createElementNS(svgNS,'circle'); c2.setAttribute('cx','18'); c2.setAttribute('cy','18'); c2.setAttribute('r','15.915'); c2.setAttribute('fill','none'); c2.setAttribute('stroke',donutStrokeColor(pct)); c2.setAttribute('stroke-width','3.8'); c2.setAttribute('stroke-linecap','round'); c2.setAttribute('stroke-dasharray',dash); svg.appendChild(c2);
+    const t=document.createElementNS(svgNS,'text'); t.setAttribute('x','18'); t.setAttribute('y','20'); t.setAttribute('text-anchor','middle'); t.textContent=center; svg.appendChild(t);
+    const nameEl=document.createElement('div'); nameEl.className='name'; nameEl.textContent=nameText;
+    const pill=document.createElement('div'); pill.className='pill '+(s.total===0?'na':(s.fails>0 ? 'bad' : 'ok')); pill.textContent=s.total===0?'No data':(s.fails>0 ? `${s.fails} issue${s.fails>1?'s':''}` : 'Clear'); pill.title = `${s.passes}/${s.total} passed`;
+    a.appendChild(svg); a.appendChild(nameEl); a.appendChild(pill); li.appendChild(a);
+    frag.appendChild(li);
+  }
+  tiles.appendChild(frag);
+}
+
+function renderPhotos(agg){
+  const wrap=$('photoSections'); wrap.replaceChildren();
+  const keys=Object.keys(agg.photos).sort();
+  if(!keys.length){ wrap.innerHTML='<div class="small">No photos detected for this period.</div>'; return; }
+  const frag=document.createDocumentFragment();
+  for(const k of keys){
+    const id='sec-'+slug(k);
+    const sec=document.createElement('section'); sec.className='section'; sec.id=id; sec.setAttribute('aria-labelledby',id+'-title');
+    const title=sectionName(k);
+    const h=document.createElement('h3'); h.className='sec-title'; h.id=id+'-title'; h.textContent=title + ` (${(agg.photos[k]||[]).length})`;
+    const g=document.createElement('div'); g.className='gallery';
+    for(const {url,ts,flagged} of (agg.photos[k]||[])){
+      const fig=document.createElement('figure'); fig.className='ph'+(flagged?' issue':'');
+      if(flagged){ const b=document.createElement('span'); b.className='badge'; b.textContent='Issue'; fig.appendChild(b); }
+      const img=document.createElement('img'); img.alt=title+' photo'; img.loading='lazy'; img.referrerPolicy='no-referrer'; img.decoding='async'; img.src=normalizeImageUrl(url);
+      img.onerror=()=>{
+        const prev=toDrivePreviewIframe(url);
+        if(prev){const ifr=document.createElement('iframe'); ifr.loading='lazy'; ifr.referrerPolicy='no-referrer'; ifr.src=prev; ifr.title='Google Drive preview'; ifr.setAttribute('allow','encrypted-media *'); fig.appendChild(ifr); img.remove();}
+        else{const a=document.createElement('a'); a.href=url; a.target='_blank'; a.rel='noopener'; a.textContent='Open Photo'; img.replaceWith(a);}
+      };
+      const cap=document.createElement('figcaption');
+      const left=document.createElement('span'); left.className='cap-left'; left.textContent=title+(flagged?' — Issue':'');
+      const right=document.createElement('span'); right.className='cap-right'; right.textContent=dfmt.format(ts);
+      cap.appendChild(left); cap.appendChild(right);
+      fig.appendChild(img); fig.appendChild(cap); g.appendChild(fig);
+    }
+    sec.appendChild(h); sec.appendChild(g); frag.appendChild(sec);
+  }
+  wrap.appendChild(frag);
+}
+
+function renderIssuesSummary(agg){
+  const wrap=$('issuesSummary'); wrap.replaceChildren();
+  const cats=Object.keys(agg.details||{}).filter(k=>(agg.details[k]||[]).some(item=>!item.pass));
+  if(!cats.length){ wrap.textContent='No issues found — all checks passed.'; return; }
+  cats.sort();
+  const frag=document.createDocumentFragment();
+  for(const k of cats){
+    const sec=document.createElement('div');
+    const title=document.createElement('h3'); title.textContent=sectionName(k); sec.appendChild(title);
+    const list=document.createElement('ul');
+    const grouped=new Map();
+    for(const item of (agg.details[k]||[])){ if(item.pass) continue; const key=`${item.question} — ${String(item.answer)}`; grouped.set(key,(grouped.get(key)||0)+1); }
+    for(const [txt,count] of grouped){ const li=document.createElement('li'); li.textContent=count>1?`${txt} (x${count})`:txt; list.appendChild(li); }
+    sec.appendChild(list); frag.appendChild(sec);
+  }
+  wrap.appendChild(frag);
+}
+
+// ===== Selectors & boot =====
+function parseTimestamp(row){
+  const t=firstVal(row,TS_KEYS); if(t==null||t==='')return null;
+  if(/^\d{4}-\d{2}-\d{2}/.test(t)){const d=new Date(t);return Number.isFinite(+d)?d:null;}
+  const m=String(t).match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if(m){let a=+m[1],b=+m[2],y=+m[3];if(y<100)y+=2000;const month=a>12?b:a;const day=a>12?a:b;const hh=+(m[4]||'0'),mm=+(m[5]||'0'),ss=+(m[6]||'0');const d=new Date(y,month-1,day,hh,mm,ss);return Number.isFinite(+d)?d:null;}
+  const d=new Date(t);return Number.isFinite(+d)?d:null;
+}
+function deriveYM(row){const d=parseTimestamp(row);return d?{year:d.getFullYear(),month:d.getMonth()+1}:{year:undefined,month:undefined};}
+function deriveAddress(rows){
+  if(!rows||!rows.length) return '';
+  const headers=Object.keys(rows[0]||{}); let addrCol=headers.find(h=>ADDRESS_HINTS.some(hint=>lower(h).includes(hint)))||'';
+  if(!addrCol){ addrCol=headers.find(h=>/property|propiedad/i.test(h))||''; }
+  if(addrCol){ for(const r of rows){ const v=r[addrCol]; if(v&&String(v).trim()) return String(v).trim(); } }
+  return '';
+}
+function buildIndex(rows){
+  const years=new Set(); const byYear={}; let latest={ts:0,year:undefined,month:undefined};
+  for(const r of rows){ const d=parseTimestamp(r); if(!d) continue; const y=d.getFullYear(); const m=d.getMonth()+1; years.add(y); (byYear[y]??=new Set()).add(m); const t=+d; if(t>latest.ts) latest={ts:t,year:y,month:m}; }
+  YEARS=Array.from(years).sort((a,b)=>a-b);
+  MONTHS_BY_YEAR={}; Object.entries(byYear).forEach(([y,set])=>MONTHS_BY_YEAR[y]=Array.from(set).sort((a,b)=>a-b));
+  LATEST_YM={year:latest.year,month:latest.month};
+}
+function monthLabel(m){return monthName(m);}
+
+function populateSelectors(){
+  const ySel=$('year'), mSel=$('month'), iSel=$('inspection'), iLbl=$('inspectionLabel');
+  ySel.replaceChildren(); YEARS.forEach(y=>ySel.add(new Option(String(y),String(y))));
+  if(YEARS.length) ySel.value=String(YEARS[YEARS.length-1]);
+
+  function fillMonths(y){
+    mSel.replaceChildren();
+    const months=(MONTHS_BY_YEAR[String(y)]||[]).sort((a,b)=>a-b);
+    months.forEach(m=>mSel.add(new Option(monthLabel(m),String(m))));
+    if(months.length) mSel.value=String(months[months.length-1]);
+    fillInspections();
+  }
+  function fillInspections(){
+    const y=parseInt(ySel.value,10), m=parseInt(mSel.value,10);
+    const monthRows=RAW_ROWS.filter(r=>{const d=deriveYM(r); return d.year===y && d.month===m;})
+      .sort((a,b)=>(parseTimestamp(b)?.getTime()||0)-(parseTimestamp(a)?.getTime()||0));
+    iSel.replaceChildren();
+    if(monthRows.length<=1){ iSel.classList.add('hidden'); iLbl.classList.add('hidden'); return; }
+    iSel.classList.remove('hidden'); iLbl.classList.remove('hidden');
+    iSel.add(new Option('All inspections in month','all'));
+    monthRows.forEach((row,idx)=>{ const d=parseTimestamp(row); const dt=d?dfmt.format(d):''; const label=idx===0?`Inspection ${idx+1} (Newest) — ${dt}`:`Inspection ${idx+1} — ${dt}`; iSel.add(new Option(label,String(idx))); });
+    iSel.value='all';
+  }
+
+  fillMonths(ySel.value);
+  ySel.onchange=()=>{ fillMonths(ySel.value); applySelection(); };
+  mSel.onchange=()=>{ fillInspections(); applySelection(); };
+  iSel.onchange=()=> applySelection();
+}
+
+function applySelection(){
+  const y=parseInt($('year').value,10);
+  const m=parseInt($('month').value,10);
+  const iSel=$('inspection');
+
+  let monthRows=RAW_ROWS.filter(r=>{const d=deriveYM(r);return d.year===y&&d.month===m;})
+    .sort((a,b)=>(parseTimestamp(b)?.getTime()||0)-(parseTimestamp(a)?.getTime()||0));
+
+  if(!iSel.classList.contains('hidden') && iSel.value!=='all'){
+    const idx=parseInt(iSel.value,10); if(!Number.isNaN(idx)&&monthRows[idx]) monthRows=[monthRows[idx]];
+  }
+
+  const agg=aggregate(monthRows);
+  const label=monthRows.length?`${monthName(m)} ${y}${(!iSel.classList.contains('hidden')&&iSel.value!=='all')?' — '+iSel.options[iSel.selectedIndex].text:''}`:'No data';
+  $('summaryDate').textContent=label;
+
+  renderTiles(agg);
+  renderPhotos(agg);
+  renderIssuesSummary(agg);
+}
+
+// ===== CSV boot =====
+function getCsvUrlFromParams(){ const params=new URLSearchParams(location.search); const p=(params.get('csv')||'').trim(); return p || DEFAULT_CSV; }
+async function boot(){
+  setError(''); $('summaryDate').textContent='Loading…';
+  try{
+    const csvUrl = getCsvUrlFromParams();
+    let rows = await loadCsv(csvUrl);
+    if(!rows.length) throw new Error('No data rows found in CSV (after both attempts).');
+    RAW_ROWS = rows;
+
+    const addrParams=new URLSearchParams(location.search);
+    const addr=addrParams.get('address')||addrParams.get('addr');
+    const address=(addr&&addr.trim())?addr.trim():deriveAddress(RAW_ROWS);
+    if(address){ CURRENT_ADDRESS = address; document.title=`Owner Inspection — ${address}`; const h1=$('pageTitle'); if(h1) h1.textContent=`Owner Inspection — ${address} — Year / Month`; }
+
+    buildIndex(RAW_ROWS);
+    populateSelectors();
+    if (YEARS.length){ applySelection(); } else { $('summaryDate').textContent = 'No dated rows'; }
+  }catch(err){
+    console.error(err); setError(err.message || 'Failed to load'); $('summaryDate').textContent = 'Failed to load';
+  }
+}
+
+// ===== Pixel-perfect PDF (screenshots DOM) =====
+function waitForFonts(){ return document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(); }
+async function appsFetchImageAsDataUrl(url){
+  try{
+    const res = await fetch(APPS_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ action:'fetchImage', url }), mode:'cors' });
+    const js = await res.json().catch(()=>null);
+    if(js && js.dataUrl) return js.dataUrl;
+  }catch{}
+  return url;
+}
+async function toExportDomWithDataImages(container){
+  const clone = container.cloneNode(true);
+  // Iframes -> inline images
+  const iframes = clone.querySelectorAll('iframe');
+  for(const ifr of iframes){
+    const src = ifr.getAttribute('src')||'';
+    let fileId = null;
+    try{ const m = src.match(/\/file\/d\/([^/]+)/); if(m) fileId=m[1]; }catch{}
+    let direct = src;
+    if(fileId) direct = 'https://drive.google.com/uc?export=download&id='+fileId;
+    const dataUrl = await appsFetchImageAsDataUrl(direct);
+    const img = document.createElement('img');
+    img.src = dataUrl; img.style.width='100%'; img.style.height='160px'; img.style.objectFit='cover';
+    ifr.replaceWith(img);
+  }
+  // Images -> inline data URLs
+  const imgs = clone.querySelectorAll('img');
+  for(const img of imgs){
+    const src = img.getAttribute('src') || img.getAttribute('data-src');
+    if(!src) continue;
+    const dataUrl = await appsFetchImageAsDataUrl(src);
+    img.setAttribute('src', dataUrl);
+    img.removeAttribute('loading'); img.removeAttribute('referrerPolicy'); img.removeAttribute('decoding');
+  }
+  return clone;
+}
+async function elementToPdfBlob(container){
+  document.documentElement.classList.add('pdf-mode');
+  await waitForFonts();
+  const cloned = await toExportDomWithDataImages(container);
+  const wrapper = document.createElement('div'); wrapper.style.padding='20px'; wrapper.appendChild(cloned);
+
+  const canvas = await html2canvas(wrapper, {scale:2, useCORS:true, allowTaint:true, backgroundColor:'#ffffff'});
+
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({unit:'pt', format:'letter', orientation:'portrait'});
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+
+  const imgWidth = pageWidth;
+  const imgHeight = canvas.height * (imgWidth / canvas.width);
+
+  if(imgHeight <= pageHeight) {
+    const imgData = canvas.toDataURL('image/jpeg', 0.98);
+    pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, imgHeight);
+  } else {
+    const pageCanvas = document.createElement('canvas');
+    const ctx = pageCanvas.getContext('2d');
+    const pageHeightPx = Math.floor(canvas.width * (pageHeight / pageWidth));
+    pageCanvas.width = canvas.width;
+    pageCanvas.height = pageHeightPx;
+
+    let y = 0; let first = true;
+    while (y < canvas.height) {
+      ctx.clearRect(0,0,pageCanvas.width,pageCanvas.height);
+      ctx.drawImage(canvas, 0, y, canvas.width, pageHeightPx, 0, 0, canvas.width, pageHeightPx);
+      const imgData = pageCanvas.toDataURL('image/jpeg', 0.98);
+      if(first) { pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, pageHeight); first=false; }
+      else { pdf.addPage(); pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, pageHeight); }
+      y += pageHeightPx;
+    }
+  }
+
+  document.documentElement.classList.remove('pdf-mode');
+  return pdf.output('blob');
+}
+function blobToBase64(blob){
+  return new Promise((resolve,reject)=>{ const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(blob); });
+}
+async function uploadPdfToDrive(filename, blob){
+  const b64 = await blobToBase64(blob);
+  const payload = { action:'uploadPdf', folderId: DRIVE_FOLDER_ID, filename, pdfBase64: b64 };
+  const res = await fetch(APPS_SCRIPT_URL, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload), mode:'cors' });
+  const js = await res.json().catch(()=>null);
+  if(!js || !js.ok) throw new Error('Drive upload failed: ' + JSON.stringify(js));
+}
+async function downloadCurrentPdf(){
+  const y = parseInt($('year').value,10);
+  const m = parseInt($('month').value,10);
+  const address = CURRENT_ADDRESS || 'Property';
+  const filename = `${address} — ${y}-${String(m).padStart(2,'0')}.pdf`;
+  const blob = await elementToPdfBlob(document.querySelector('#main'));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click(); URL.revokeObjectURL(a.href);
+}
+async function saveCurrentPdfToDrive(){
+  const y = parseInt($('year').value,10);
+  const m = parseInt($('month').value,10);
+  const address = CURRENT_ADDRESS || 'Property';
+  const filename = `${address} — ${y}-${String(m).padStart(2,'0')}.pdf`;
+  const blob = await elementToPdfBlob(document.querySelector('#main'));
+  await uploadPdfToDrive(filename, blob);
+  $('progress').textContent = 'Saved to Drive: ' + filename;
+}
+async function exportAllMonths(){
+  const prog=$('progress');
+  const address = CURRENT_ADDRESS || 'Property';
+  let total=0; for(const y of YEARS) total += (MONTHS_BY_YEAR[String(y)]||[]).length;
+  let done=0;
+  for(const y of YEARS){
+    for(const m of (MONTHS_BY_YEAR[String(y)]||[])){
+      $('year').value=String(y);
+      $('month').replaceChildren(); (MONTHS_BY_YEAR[String(y)]||[]).forEach(mm=>$('month').add(new Option(monthName(mm), String(mm)))); $('month').value=String(m);
+      $('inspection').classList.add('hidden'); $('inspectionLabel').classList.add('hidden');
+      applySelection();
+      prog.textContent = `Exporting ${++done}/${total} — ${address} — ${y}-${String(m).padStart(2,'0')}…`;
+      const blob = await elementToPdfBlob(document.querySelector('#main'));
+      const filename = `${address} — ${y}-${String(m).padStart(2,'0')}.pdf`;
+      await uploadPdfToDrive(filename, blob);
+    }
+  }
+  prog.textContent = `Done — exported ${total} PDF(s) to Drive.`;
+}
+
+document.getElementById('lastBtn').addEventListener('click', ()=>{
+  if(!LATEST_YM.year||!LATEST_YM.month) return;
+  const ySel=$('year'), mSel=$('month');
+  ySel.value=String(LATEST_YM.year);
+  mSel.replaceChildren(); (MONTHS_BY_YEAR[String(LATEST_YM.year)]||[]).forEach(mm=>mSel.add(new Option(monthName(mm), String(mm))));
+  mSel.value=String(LATEST_YM.month);
+  $('inspection').classList.add('hidden'); $('inspectionLabel').classList.add('hidden');
+  applySelection();
+});
+document.getElementById('downloadPdfBtn').addEventListener('click', downloadCurrentPdf);
+document.getElementById('saveMonthBtn').addEventListener('click', saveCurrentPdfToDrive);
+document.getElementById('exportAllBtn').addEventListener('click', exportAllMonths);
+
+window.addEventListener('DOMContentLoaded', boot);
+
+// Top-level errors to UI
+window.addEventListener('error', e => { console.error(e); setError((e && e.message) ? e.message : String(e)); });
+window.addEventListener('unhandledrejection', e => { console.error(e); setError((e && e.reason && e.reason.message) ? e.reason.message : String(e.reason||e)); });
+</script>
+</body>
+</html>
